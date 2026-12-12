@@ -1,0 +1,38 @@
+# Environment files & credentials
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.p12
+*.session
+*.session-journal
+
+# Persistent state & databases
+data/
+workspace/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Python & virtual environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local OS & editor artifacts
+.DS_Store
+.vscode/
+.idea/
+*.bak
+*.tmp
+*.swp

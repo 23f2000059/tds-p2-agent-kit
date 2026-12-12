@@ -1,0 +1,27 @@
+[Unit]
+Description=TDS Project 2 Autonomous AI Agent
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=tds-agent
+Group=tds-agent
+SupplementaryGroups=docker
+WorkingDirectory=/opt/tds-p2-agent
+# Start with --dry-run until cloud validation passes; remove --dry-run for live graded submissions
+ExecStart=/opt/tds-p2-agent/.venv/bin/python /opt/tds-p2-agent/agent.py --dry-run
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+UMask=0077
+MemoryMax=1G
+CPUQuota=100%
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/tds-p2-agent/data /opt/tds-p2-agent/workspace /tmp
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
