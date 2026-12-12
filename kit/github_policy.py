@@ -1,7 +1,8 @@
 """
 Public-only GitHub repository policy & immutable registry verifier template.
-Prevents private repo creation, deletions, renames, visibility changes, force-pushes,
-GitHub Actions workflows, and writes to repositories not created by the agent for the task.
+Prevents private repo creation, deletions, renames, visibility changes, force-pushes
+(including `+refspec` / `-c` / `--all`), `.git/` hooks, `.github/workflows/`, and
+writes to repositories not created by the agent for the current task.
 """
 
 from __future__ import annotations
@@ -15,8 +16,13 @@ FORBIDDEN_GIT_FLAGS = frozenset({
     "--force",
     "-f",
     "--force-with-lease",
+    "--force-if-includes",
     "--delete",
     "--mirror",
+    "--all",
+    "--tags",
+    "--prune",
+    "-c",
 })
 
 FORBIDDEN_OPS = frozenset({
@@ -56,7 +62,7 @@ class PublicGitHubPolicy:
             raise PermissionError("Private repository creation blocked by public-only policy")
         if task_id is None:
             raise PermissionError("Authorised task_id required for repository creation")
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,60}$", name or ""):
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,60}$", name or "") or ".." in name:
             raise ValueError("Invalid repository name")
         if any(r.task_id == task_id for r in self._registry.values()):
             raise PermissionError(f"Duplicate repository creation blocked for task {task_id}")
@@ -86,13 +92,25 @@ class PublicGitHubPolicy:
         if rec.owner != owner or rec.name != name:
             raise PermissionError("Repository owner/name mismatch (rename or transfer detected)")
 
-        for flag in git_args:
-            if flag in FORBIDDEN_GIT_FLAGS:
-                raise PermissionError(f"Forbidden git push flag blocked: {flag}")
+        for arg in git_args:
+            a = str(arg or "").strip()
+            if a in FORBIDDEN_GIT_FLAGS or a.startswith(("--force", "--upload-pack", "--receive-pack", "+")):
+                raise PermissionError(f"Forbidden git push argument/refspec blocked: {a}")
 
         for f in files:
-            norm = f.replace("\\", "/").lstrip("/")
-            if norm.startswith(".github/workflows/") or norm.startswith(".env") or "/.env" in norm:
+            norm = f.replace("\\", "/")
+            if norm.startswith("/") or norm.startswith("../") or "/../" in f"/{norm}/":
+                raise PermissionError(f"Unsafe repository file traversal blocked: {f}")
+            clean = norm
+            while clean.startswith("./"):
+                clean = clean[2:]
+            if (
+                clean.startswith(".github/workflows/")
+                or clean.startswith(".git/")
+                or clean == ".git"
+                or clean.startswith(".env")
+                or "/.env" in clean
+            ):
                 raise PermissionError(f"Forbidden repository file path blocked: {f}")
 
         return rec

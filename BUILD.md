@@ -52,10 +52,11 @@ my-tds-agent/
 ## 3. Step-by-Step Build Plan
 
 ### Step A — Telegram Gateway & Strict Three-Chat Allowlist
-1. Store `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` in `secrets/telegram.env` (`0600`) and `TDS_BOT_ID`, `TDS_P2_GROUP_ID`, `TDS_LOGS_GROUP_ID` in `secrets/allowed_chats.env` (`0600`). Keep Telethon session files (`secrets/telegram.session`) strictly isolated from model/container environments.
-2. Wrap incoming filtering with `authorised_bot_message(...)` and owner commands with `authorised_owner_command(...)` from [`kit/telegram_policy.py`](kit/telegram_policy.py). Always verify `len(participants) == 1 and participants[0].id == me.id` before sending logs or acting on owner commands.
-3. Implement crash-safe submission state: mark `submission_unknown` in SQLite **before** awaiting `send_message` / `send_file`, transition to `submitted` only on success, and refuse blind retries if status is `submission_unknown` or already `ANSWER_RECORDED` / `manual_protected`.
-4. Support `--dry-run` (blocks all Telegram answer submissions, inline answer clicks, discovery clicks, and GitHub mutations while keeping private logs active) and `--test-agent-only` (permits only ungraded `/test_agent` DM challenges).
+1. Store `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` in `secrets/telegram.env` (`0600`), `TDS_BOT_ID`, `TDS_P2_GROUP_ID`, `TDS_LOGS_GROUP_ID` in `secrets/allowed_chats.env` (`0600`), and `GITHUB_*` in `secrets/github.env` (`0600`). [`.env.example`](.env.example) shows the unified placeholder schema; keep Telethon session files (`secrets/telegram.session`) strictly isolated from model/container environments.
+2. Wrap incoming filtering with `authorised_bot_message(...)` and owner commands with `authorised_owner_command(...)` from [`kit/telegram_policy.py`](kit/telegram_policy.py). Note: in Telethon userbot clients, owner commands you send inside `LOGS_GROUP_ID` often carry `outgoing=True`, so owner authentication validates `chat_id == LOGS_GROUP_ID`, `sender_id == owner_id`, `not is_forwarded`, `via_bot_id is None`, and single-member group check (`len(participants) == 1 and participants[0].id == me.id`).
+3. Persist tasks/questions via the 8-table schema implemented in [`kit/lifecycle_store.py`](kit/lifecycle_store.py) (`tasks`, `attempts`, `agent_state`, `questions`, `question_events`, `question_sent_msgs`, `message_decisions`, `classification_cache`) using `claim_next_task()`, `is_paused()`, `set_paused()`, `record_outbound_message()`, and `recover_interrupted()`.
+4. Implement crash-safe submission state: mark `submission_unknown` in SQLite **before** awaiting `send_message` / `send_file`, transition to `submitted` only on success, and refuse blind retries if status is `submission_unknown` or already `ANSWER_RECORDED` / `manual_protected`.
+5. Support `--dry-run` (blocks all Telegram answer submissions, inline answer clicks, discovery clicks, and GitHub mutations while keeping private logs active) and `--test-agent-only` (permits only ungraded `/test_agent` DM challenges).
 
 ### Step B — Conversation Understanding, Silent `NO_REPLY` & Question State Machine
 1. Integrate [`kit/protocol_classifier.py`](kit/protocol_classifier.py) and [`kit/lifecycle_store.py`](kit/lifecycle_store.py):
@@ -66,9 +67,9 @@ my-tds-agent/
 2. Implement `run_discovery()` to send `/games` (DM) and `/games@bot` (task group) at startup, after reconnection, and on a cooldown interval (e.g., 15 minutes). Parse menu items via `parse_games_menu()`, mark `Attempted`/`Completed`/`Graded` entries as `manual_protected=1`, and only tap `Open <Title>` for unattempted open entries.
 
 ### Step C — Quota-Aware Dual-Provider Router & Iterative Solver
-1. Configure **two providers only** matching [`kit/router_policy.py`](kit/router_policy.py):
-   - Primary: `openai` (`gpt-6.2-sol`), reasoning attempts `medium` -> `high` -> `high`.
-   - Secondary: `google` (`gemini-4-hydrogen-high`), reasoning `high`.
+1. Configure **two subscription providers only** via `PRIMARY_MODEL` / `SECONDARY_MODEL` (matching [`kit/router_policy.py`](kit/router_policy.py), currently tested with `gpt-6.2-sol` and `gemini-4-hydrogen-high`):
+   - Primary (`openai`): reasoning attempts `medium` -> `high` -> `high` (treat model identifier as configurable, not hardcoded).
+   - Secondary (`google`): reasoning `high`.
 2. Before each attempt, run subscription quota checks (`check_gpt()`, `check_gemini()`). Fail closed when quota cannot be reliably read or either `5h` or `weekly` usage reaches **90%**.
 3. Enforce one shared deadline (`remaining_task_deadline()`, max **360 seconds** including queue waiting, or shorter official deadline) passed through every model turn, dataset download, sandbox execution, and verification call.
 4. Keep model tool schemas narrow (`download`, `fetch_web`, `run_python`, `final_answer`, public GitHub helpers) and sanitize tool outputs against prompt injection.

@@ -197,6 +197,29 @@ class TestProtocolAndLifecycle(unittest.IsolatedAsyncioTestCase):
         closed = self.store.migrate_non_question_pending()
         self.assertEqual(len(closed), 1)
 
+    def test_opened_prompt_containing_feedback_words_still_classified_as_question(self):
+        tricky_q = (
+            "Edge Validator · 2 marks\n\n"
+            "If an input checksum is incorrect, return 0 and try again cleanly.\n"
+            "/answer edge-validator VALUE\n\n"
+            "Reply to this message to submit to edge-validator. [ev1]"
+        )
+        parsed = classify_message(tricky_q)
+        self.assertEqual(parsed.category, MessageCategory.NEW_QUESTION)
+        self.assertEqual(parsed.question_key, "slug:edge-validator")
+
+    def test_pause_gate_and_crash_recovery(self):
+        self.store.upsert_question("slug:p1", BOT_ID, status="UNANSWERED")
+        tid = self.store.enqueue_task("slug:p1", BOT_ID, 6001, SYNTHETIC_OPENED_UNANSWERED)
+        self.store.set_paused(True)
+        self.assertIsNone(self.store.claim_next_task())
+        self.store.set_paused(False)
+        claimed = self.store.claim_next_task()
+        self.assertEqual(claimed["id"], tid)
+        self.assertEqual(claimed["status"], "processing")
+        t_rec, _ = self.store.recover_interrupted()
+        self.assertEqual(t_rec, 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

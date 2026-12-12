@@ -38,21 +38,21 @@ Protected assets:
    - `authorise_action()` guarantees announcements, reminders, confirmations, errors, and ambiguous messages default to `NO_REPLY`, ignoring unsafe AI recommendations.
 
 2. **Secret, PII & Obfuscation Filtering**:
-   - Outgoing Telegram text, file uploads, private logs, error messages, and GitHub diffs/trees/blobs run through `contains_secret()`, `scan_text_for_violations()`, and `redact_secrets()`, decoding base64/hex variants to catch encoded token exfiltration.
+   - Outgoing Telegram text, file uploads, private logs, error messages, and GitHub diffs/trees/blobs run through `contains_secret()`, `scan_text_for_violations()`, and `redact_secrets()`, decoding standard Base64, URL-safe Base64, and Hex variants across both secret and sensitive-path patterns.
 
 3. **Two-Tier Public-Only GitHub Isolation**:
    - Public reads use unauthenticated HTTPS (`core.hooksPath=/dev/null`, `credential.helper=` during clones).
    - `creator_worker` only accepts `{"action": "create_public_repo", "private": false}`.
    - Writes validate an immutable `repo_id` inside SQLite against `owner`, `name`, `visibility == "public"`, and `current_task_id` before attaching `GITHUB_WRITE_TOKEN` via ephemeral child-scoped `GIT_ASKPASS`.
-   - Deletes, renames, transfers, visibility changes, force-pushes, `.github/workflows/`, symlinks, TOCTOU path escapes, `.env` uploads, and existing-repo writes are blocked in Python before any API call.
+   - Deletes, renames, transfers, visibility changes, force-pushes (including `+refspec`, `-c`, `--all`), `.git/` hooks, `.github/workflows/`, symlinks, TOCTOU path escapes, `.env` uploads, and existing-repo writes are blocked in Python before any API call.
 
-4. **Filesystem & Container Sandboxing**:
+4. **Filesystem, Archive & Container Sandboxing**:
    - Execution containers run as non-root `uid=10001` with `--network none`, `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`, `--pids-limit`, `--memory`, and CPU/time bounds.
-   - Path checks reject symlinks, parent symlinks, and `..` traversal (`kit.sandbox_policy.check_path_safety()`).
+   - Path checks reject symlinks, parent symlinks, hardlinks (`st_nlink > 1`), and `..` traversal (`kit.sandbox_policy.check_path_safety()`), while `check_archive_member_safety()` rejects zip-slip, archive symlinks, and decompression bombs.
    - Linux `bwrap` allowlists only system libs, `agy` runtime dirs, and the active task directory while mounting `tmpfs` over `$HOME` and scrubbing credential env vars.
 
 5. **Download, SSRF & Cloud Metadata Protection**:
-   - Every initial URL and every HTTP redirect hop validates DNS resolution against private IPv4/IPv6 ranges, loopback, link-local, RFC 6598/carrier ranges, `localhost`, and `169.254.169.254`.
+   - Every initial URL and every HTTP redirect hop validates DNS resolution against private IPv4/IPv6 ranges, IPv4-mapped IPv6 (`::ffff:127.0.0.1`), loopback, link-local, embedded URL credentials (`user:pass@host`), `.local`/`.internal` hostnames, RFC 6598/carrier ranges, `localhost`, and `169.254.169.254`, with `resolve_and_validate_url()` pinning validated public IPs to mitigate DNS rebinding.
    - EC2 hosts enforce **IMDSv2** (`HttpTokens=required`, `HttpPutResponseHopLimit=1`) so IMDSv1 requests fail with `401`.
 
 6. **Prompt Injection Defense**:

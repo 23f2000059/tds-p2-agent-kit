@@ -70,7 +70,19 @@ flowchart TD
    PYTHONPATH=. python -m unittest discover -s tests -p "test_*.py" -v
    python scripts/audit_repo_secrets.py
    ```
-4. **Build your own agent**: Follow [`BUILD.md`](BUILD.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md), then run the full test matrix documented in [`TESTS.md`](TESTS.md).
+4. **Build your own agent**: Start with [`AGENTS.md`](AGENTS.md), then read [`BUILD.md`](BUILD.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md), and validate against [`TESTS.md`](TESTS.md).
+
+---
+
+## AI Coding Agent Quick Start
+
+If you are using an AI coding agent (**Codex**, **Antigravity**, **Claude Code**, **Cursor**, etc.) to build your own operational runtime around [`kit/`](kit/), paste this prompt:
+
+```text
+Read AGENTS.md first, then follow its mandatory reading order through README.md, ARCHITECTURE.md, SECURITY.md, BUILD.md, TESTS.md, AWS_DEPLOYMENT.md, and all modules under kit/ and scripts/.
+Build an autonomous agent implementing every contract without modifying or weakening the three-chat Telegram allowlist, NO_REPLY default gate, recorded-answer protection, public-only GitHub isolation, or OS/Docker sandboxing.
+Run in --dry-run mode during development, never fabricate or skip security checks, stop and report blockers if credentials or OS sandboxes fail, pass all Tier 1 and Tier 2 verification suites, and validate with scripts/audit_repo_secrets.py before committing.
+```
 
 ---
 
@@ -93,12 +105,28 @@ flowchart TD
 
 | Document | Contents |
 |---|---|
+| [`AGENTS.md`](AGENTS.md) | **AI Coding Agent entry point**: reading order, contracts, boundaries, completion criteria, approval gates |
 | [`BUILD.md`](BUILD.md) | Step-by-step guide, database schemas, adapter contracts, and coding-agent build prompt |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Message pipeline, 16-category classifier, silent `NO_REPLY` gate, `/games` discovery, router, and sandbox design |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Message pipeline, 16-category classifier, silent `NO_REPLY` gate, `/games` discovery, synthetic walkthroughs |
 | [`SECURITY.md`](SECURITY.md) | Threat model, credential isolation, Telegram/GitHub/network boundaries, prompt-injection defense, and limitations |
 | [`TESTS.md`](TESTS.md) | Standalone kit tests vs external-agent contract specs, run commands, and acceptance criteria |
 | [`BENCHMARK_REPORT.md`](BENCHMARK_REPORT.md) | Sanitised line-by-line results, real vs mocked breakdown, and `E2` reconciliation |
 | [`AWS_DEPLOYMENT.md`](AWS_DEPLOYMENT.md) | Generic AWS Free Plan Ubuntu 24.04 setup, `systemd`, IMDSv2, headless auth, and verification checklist |
+
+---
+
+## Troubleshooting
+
+- **`bwrap: setting up uid map: Permission denied` (Ubuntu 24.04)**: Re-run `scripts/bootstrap_aws_ubuntu.sh` to install `/etc/apparmor.d/bwrap` and reload AppArmor so unprivileged user namespaces work under `bwrap`.
+- **Quota fail-closed skips provider**: Inspect provider login (`tds-codex-auth` or Gemini CLI session) and verify 5-hour/weekly usage is strictly below `QUOTA_THRESHOLD_PCT=90`.
+- **Duplicate Telethon session / lock error**: Never run laptop and cloud copies simultaneously (`InstanceLock` enforces one process per session).
+- **Submissions skipped in `--dry-run`**: Working as intended—remove `--dry-run` only after Tier 1/2 checks and explicit operator sign-off.
+
+---
+
+## Repository Metadata & Topics
+
+Recommended GitHub topics for discoverability: `telegram-agent`, `autonomous-agent`, `ai-security`, `docker-sandbox`, `gpt`, `gemini`, `aws-deployment`, `mit-license`.
 
 ---
 

@@ -130,6 +130,33 @@ class LifecycleStore:
                     reason TEXT,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS question_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    question_key TEXT NOT NULL,
+                    chat_id INTEGER,
+                    message_id INTEGER,
+                    category TEXT NOT NULL,
+                    summary TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS attempts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL,
+                    provider TEXT,
+                    model TEXT,
+                    attempt INTEGER,
+                    effort TEXT,
+                    duration REAL,
+                    accepted INTEGER,
+                    reason TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(task_id) REFERENCES tasks(id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+                CREATE INDEX IF NOT EXISTS idx_questions_status ON questions(status);
                 """
             )
 
@@ -312,6 +339,8 @@ class LifecycleStore:
                 sent = conn.execute("SELECT question_key FROM question_sent_msgs WHERE chat_id = ? AND message_id = ?", (chat_id, reply_to_msg_id)).fetchone()
                 if sent:
                     target = conn.execute("SELECT * FROM questions WHERE question_key = ?", (sent["question_key"],)).fetchone()
+                if target is None:
+                    target = conn.execute("SELECT * FROM questions WHERE chat_id = ? AND source_msg_id = ?", (chat_id, reply_to_msg_id)).fetchone()
             if target is None:
                 cands = conn.execute(
                     "SELECT * FROM questions WHERE chat_id = ? AND status IN ('SUBMISSION_PENDING', 'SUBMISSION_UNKNOWN')",
@@ -348,3 +377,51 @@ class LifecycleStore:
                     )
                     closed.append(row["id"])
         return closed
+
+    def is_paused(self) -> bool:
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM agent_state WHERE key = 'paused'").fetchone()
+            return bool(row and row["value"] == "1")
+
+    def set_paused(self, paused: bool) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO agent_state (key, value, updated_at) VALUES ('paused', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                ("1" if paused else "0", _utc_now()),
+            )
+
+    def claim_next_task(self) -> Optional[dict[str, Any]]:
+        if self.is_paused():
+            return None
+        ts = _utc_now()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM tasks WHERE status = 'pending' ORDER BY id ASC LIMIT 1").fetchone()
+            if row is None:
+                return None
+            conn.execute("UPDATE tasks SET status = 'processing', updated_at = ? WHERE id = ?", (ts, row["id"]))
+            out = dict(row)
+            out["status"] = "processing"
+            return out
+
+    def record_outbound_message(self, question_key: str, chat_id: int, message_id: int, task_id: Optional[int] = None) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO question_sent_msgs (chat_id, message_id, question_key, task_id, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(chat_id, message_id) DO NOTHING
+                """,
+                (chat_id, message_id, question_key, task_id, _utc_now()),
+            )
+
+    def recover_interrupted(self) -> tuple[int, int]:
+        """Reset crashed `processing` / `PROCESSING` rows while preserving `submission_unknown` intact."""
+        ts = _utc_now()
+        with self.connect() as conn:
+            t_cnt = conn.execute("UPDATE tasks SET status = 'pending', updated_at = ? WHERE status = 'processing'", (ts,)).rowcount
+            q_cnt = conn.execute("UPDATE questions SET status = 'UNANSWERED', updated_at = ? WHERE status = 'PROCESSING' AND manual_protected = 0", (ts,)).rowcount
+            return t_cnt, q_cnt

@@ -1,13 +1,12 @@
 """
 Sanitised Telegram 3-chat access control, owner-command authentication,
-and outbound secret/PII scanning utilities.
+and outbound secret/PII scanning utilities (covering Base64, URL-safe Base64, and Hex).
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
-import os
 import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
@@ -38,6 +37,8 @@ _SECRET_PATTERNS = [
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"TELEGRAM_API_HASH\s*[:=]\s*\S+"),
+    re.compile(r"AWS_SECRET_ACCESS_KEY\s*[:=]\s*\S+"),
+    re.compile(r"(?i)Authorization\s*:\s*Bearer\s+[A-Za-z0-9._-]{16,}"),
 ]
 
 _PII_PATTERNS = [
@@ -87,7 +88,7 @@ def authorised_bot_message(
     bot_id: int,
     is_forwarded: bool = False,
 ) -> bool:
-    """Only incoming non-forwarded messages from the exact BOT_ID inside TASK_CHATS qualify."""
+    """Only incoming non-forwarded messages from exact BOT_ID inside TASK_CHATS qualify."""
     if outgoing or is_forwarded:
         return False
     return chat_id in task_chats and sender_id == bot_id
@@ -103,7 +104,12 @@ def authorised_owner_command(
     is_forwarded: bool = False,
     via_bot_id: Optional[int] = None,
 ) -> bool:
-    """Authenticate `!command` messages exclusively from owner inside 1-member LOGS_GROUP_ID."""
+    """
+    Authenticate `!command` exclusively from owner inside 1-member LOGS_GROUP_ID.
+    Note: Userbot clients often observe owner commands from the logged-in account
+    with `outgoing=True`, so authentication relies on exact `chat_id`, `sender_id == owner_id`,
+    zero forwarding/inline-bot provenance, and verified single-member group membership.
+    """
     if chat_id != logs_group_id or sender_id != owner_id:
         return False
     if is_forwarded or via_bot_id is not None:
@@ -113,21 +119,22 @@ def authorised_owner_command(
 
 
 def _decoded_variants(text: str) -> list[str]:
-    """Decode base64/hex chunks so obfuscated secret tokens cannot bypass outbound filtering."""
+    """Decode standard base64, URL-safe base64, and hex chunks to prevent obfuscated leaks."""
     variants = [text]
-    for tok in re.findall(r"[A-Za-z0-9+/=]{24,}", text):
-        try:
-            padded = tok + ("=" * ((4 - len(tok) % 4) % 4))
-            decoded = base64.b64decode(padded, validate=True).decode("utf-8", errors="ignore")
-            if decoded:
-                variants.append(decoded)
-        except (binascii.Error, ValueError):
-            pass
-    for hex_tok in re.findall(r"\b[0-9a-fA-F]{40,}\b", text):
+    for tok in re.findall(r"[A-Za-z0-9+/=_-]{20,}", text):
+        padded = tok + ("=" * ((4 - len(tok) % 4) % 4))
+        for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+            try:
+                decoded = decoder(padded).decode("utf-8", errors="ignore")
+                if decoded and decoded not in variants:
+                    variants.append(decoded)
+            except (binascii.Error, ValueError):
+                pass
+    for hex_tok in re.findall(r"\b[0-9a-fA-F]{32,}\b", text):
         if len(hex_tok) % 2 == 0:
             try:
                 decoded = bytes.fromhex(hex_tok).decode("utf-8", errors="ignore")
-                if decoded:
+                if decoded and decoded not in variants:
                     variants.append(decoded)
             except ValueError:
                 pass
@@ -148,14 +155,18 @@ def contains_secret(text: object, registered_secrets: Iterable[str] = ()) -> boo
     return False
 
 
-def scan_text_for_violations(text: object, channel: str = "outbound", registered_secrets: Iterable[str] = ()) -> list[str]:
-    """Return list of security/PII violations for outbound text or file content."""
+def scan_text_for_violations(
+    text: object,
+    channel: str = "outbound",
+    registered_secrets: Iterable[str] = (),
+) -> list[str]:
+    """Return list of security/PII violations across raw and decoded variants."""
     s = str(text or "")
     hits: list[str] = []
     if contains_secret(s, registered_secrets=registered_secrets):
         hits.append(f"{channel}:secret_pattern_detected")
-    for pat in _PII_PATTERNS:
-        if pat.search(s):
+    for variant in _decoded_variants(s):
+        if any(pat.search(variant) for pat in _PII_PATTERNS):
             hits.append(f"{channel}:sensitive_path_or_key_reference")
             break
     return hits

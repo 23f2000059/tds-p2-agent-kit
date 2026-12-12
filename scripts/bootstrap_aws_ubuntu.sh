@@ -39,13 +39,16 @@ profile bwrap /usr/bin/bwrap flags=(unconfined) {
 EOF
 apparmor_parser -r /etc/apparmor.d/bwrap || true
 
-echo "[6/7] Hardening firewall (default deny incoming; SSH allowed) & journald..."
+echo "[6/7] Hardening firewall (default deny incoming; SSH allowed), time sync, cron cleanup & journald..."
 ufw default deny incoming
 ufw allow OpenSSH
 ufw --force enable
+systemctl enable --now chrony docker || true
 mkdir -p /etc/systemd/journald.conf.d
 printf "[Journal]\nSystemMaxUse=200M\n" >/etc/systemd/journald.conf.d/tds-limit.conf
 systemctl restart systemd-journald || true
+printf "#!/bin/sh\ndocker image prune -f >/dev/null 2>&1 || true\n" >/etc/cron.weekly/tds-docker-prune
+chmod 0755 /etc/cron.weekly/tds-docker-prune
 
 echo "[7/7] Preparing directories & strict permissions under $APP_DIR..."
 mkdir -p "$APP_DIR/secrets" "$APP_DIR/data"

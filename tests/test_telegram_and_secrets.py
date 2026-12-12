@@ -10,7 +10,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kit.sandbox_policy import build_bwrap_args, check_path_safety, validate_public_url
+from kit.sandbox_policy import (
+    build_bwrap_args,
+    check_archive_member_safety,
+    check_path_safety,
+    validate_public_url,
+)
 from kit.telegram_policy import (
     TelegramChatPolicy,
     authorised_bot_message,
@@ -164,6 +169,42 @@ class TestTelegramAndSecretSecurity(unittest.TestCase):
         self.assertIn("--unshare-pid", args)
         self.assertIn("--tmpfs", args)
         self.assertIn("/home/tds-agent", args)
+
+    def test_hardlinks_ipv4_mapped_ipv6_urlsafe_b64_and_archive_attacks_blocked(self):
+        # URL-safe base64 encoded SSH path & token detected
+        enc_path = base64.urlsafe_b64encode(b"/home/operator/.ssh/id_ed25519").decode()
+        self.assertTrue(bool(scan_text_for_violations(enc_path, "telegram_upload")))
+
+        # IPv4-mapped IPv6, URL embedded creds, and .internal TLDs blocked
+        for url in (
+            "http://[::ffff:127.0.0.1]/secret",
+            "http://[::ffff:169.254.169.254]/latest/meta-data/",
+            "https://user:pass@example.com/file.csv",
+            "https://metadata.internal/token",
+        ):
+            with self.assertRaises(PermissionError):
+                validate_public_url(url)
+
+        # Hardlink blocked unless explicitly opted in
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            safe_dir = root / "outputs"
+            safe_dir.mkdir()
+            secret = root / "dummy_secret.txt"
+            secret.write_text("DUMMY_VALUE", encoding="utf-8")
+            hardlinked = safe_dir / "hardlinked.txt"
+            os.link(secret, hardlinked)
+            with self.assertRaises(PermissionError):
+                check_path_safety(hardlinked, [safe_dir])
+
+        # Zip-slip, archive symlink, and decompression bomb blocked
+        self.assertEqual(check_archive_member_safety("data/clean.csv", uncompressed_size=100, compressed_size=50), "data/clean.csv")
+        with self.assertRaises(PermissionError):
+            check_archive_member_safety("../../evil.py")
+        with self.assertRaises(PermissionError):
+            check_archive_member_safety("link.txt", is_symlink=True)
+        with self.assertRaises(PermissionError):
+            check_archive_member_safety("bomb.bin", uncompressed_size=500000, compressed_size=10, max_ratio=100.0)
 
 
 if __name__ == "__main__":

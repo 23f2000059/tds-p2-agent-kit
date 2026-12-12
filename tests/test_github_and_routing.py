@@ -67,6 +67,12 @@ class TestGitHubAndRoutingPolicies(unittest.TestCase):
         with self.assertRaises(PermissionError):
             gh.validate_write(repo_id=900001, owner="example-user", name="tds-p2-sample-task", visibility="public", current_task_id=1, git_args=["--force"])
         with self.assertRaises(PermissionError):
+            gh.validate_write(repo_id=900001, owner="example-user", name="tds-p2-sample-task", visibility="public", current_task_id=1, git_args=["+main:main"])
+        with self.assertRaises(PermissionError):
+            gh.validate_write(repo_id=900001, owner="example-user", name="tds-p2-sample-task", visibility="public", current_task_id=1, files=[".git/hooks/pre-push"])
+        with self.assertRaises(PermissionError):
+            gh.validate_write(repo_id=900001, owner="example-user", name="tds-p2-sample-task", visibility="public", current_task_id=1, files=["../outside.py"])
+        with self.assertRaises(PermissionError):
             gh.validate_write(repo_id=900001, owner="example-user", name="tds-p2-sample-task", visibility="public", current_task_id=1, operation="delete_repo")
 
     def test_dual_provider_routing_quotas_efforts_and_deadline(self):
@@ -89,6 +95,17 @@ class TestGitHubAndRoutingPolicies(unittest.TestCase):
 
     def test_public_kit_workspace_contains_no_secrets_or_symlinks(self):
         self.assertEqual(scan_directory(KIT_ROOT), [])
+
+    def test_secret_scanner_catches_fake_comment_trick_with_encoded_token(self):
+        import base64, tempfile
+        token = "github_pat_" + ("Z" * 24)
+        enc = base64.b64encode(token.encode()).decode()
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            (p / "tricky.py").write_text(f"# fake comment should not bypass\nKEY = '{enc}'\n", encoding="utf-8")
+            hits = scan_directory(p)
+            self.assertGreaterEqual(len(hits), 1)
+            self.assertTrue(any("GitHub PAT" in h for h in hits))
 
 
 if __name__ == "__main__":

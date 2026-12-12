@@ -40,6 +40,8 @@ Every authorised bot message is mapped to one `MessageCategory`:
 | Non-Actionable Notices | `QUESTION_REMINDER`, `DEADLINE_UPDATE`, `QUESTION_EXPIRED`, `QUESTION_ALREADY_ANSWERED`, `INFORMATIONAL_MESSAGE`, `ERROR_MESSAGE`, `UNKNOWN_MESSAGE` | `NO_REPLY` / `UPDATE_STATE_NO_REPLY` |
 
 ### Independent Orchestrator Authorisation
+> **Critical Rule**: Receiving a message from the official bot does **not** automatically authorise solving or replying. Every message defaults to `ActionDecision.NO_REPLY`.
+
 Even if `contextual_ai_classifier` suggests `SOLVE_AND_SUBMIT`, `authorise_action()` checks the resolved category and persistent `questions` state inside trusted Python code and overrides any disallowed recommendation to `NO_REPLY`.
 
 ### Natural-Language Private Decision Logging
@@ -97,3 +99,19 @@ If **zero or multiple** candidates match ambiguously, `correlate_feedback()` ret
 - **Startup Recovery**: Reaps orphaned `tds-sandbox-*`, `tds-download-*`, and `tds-codex-*` containers, clears stale temporary datasets, resets interrupted `processing` tasks (never auto-retrying `submission_unknown`), and refreshes `/games` discovery.
 - **Persistent Kill Switch**: `!stop` sets `agent_state.paused = '1'` in SQLite and terminates tracked child processes/containers; `paused` survives VM reboots until `!resume`.
 - **Clean Signal Handling**: Shutdown logging catches `asyncio.CancelledError` cleanly so `systemd` exits `0` without spurious failure restarts.
+
+---
+
+## 7. Complete Synthetic Walkthroughs (9 Canonical Scenarios)
+
+All examples below use purely synthetic placeholder identifiers and tasks:
+
+1. **New Unanswered Question**: Bot sends `"Sample Open Task · 2 marks ... Reply to this message to submit to sample-open-task. [sot1]"`. Classifier returns `NEW_QUESTION` (`question_key="slug:sample-open-task"`, `submission_prefix="/answer sample-open-task"`). `authorise_action()` grants `SOLVE_AND_SUBMIT`, records `message_decisions`, logs decision to `LOGS_GROUP`, queues `pending` task, solves inside `tds-sandbox`, formats `/answer sample-open-task <VALUE>`, marks `submission_unknown` -> sends reply -> marks `submitted` (`ANSWER_RECORDED`).
+2. **Informational Announcement**: Bot sends `"Good morning everyone!"` or announcement notice. Classifier returns `INFORMATIONAL_MESSAGE`. `authorise_action()` enforces `NO_REPLY`, stores `(chat_id, msg_id)` in `message_decisions`, logs `"I received an announcement from the bot. It does not require an answer or any further action, so I will not reply."` to `LOGS_GROUP`, and sends **0** messages to the bot.
+3. **Previously Recorded Answer**: Opened prompt contains `"Attempted · Your current guess is 420"`. Classifier returns `QUESTION_ALREADY_ANSWERED`. `LifecycleStore.upsert_question()` sets `status="ANSWER_RECORDED"`, `manual_protected=1`. `authorise_action()` returns `UPDATE_STATE_NO_REPLY`, logs preservation explanation, and `enqueue_task` refuses any job.
+4. **Repeated Reminder**: Bot resends `"Sample Open Task"` with a new `message_id` or `"Reminder: Please review..."`. `classify_message()` matches existing tracked `question_key` (`known_questions`) -> `QUESTION_REMINDER`. `authorise_action()` returns `NO_REPLY` and prevents duplicate solving/submission.
+5. **Explicit Answer Rejection**: After an active submission on `"slug:sample-open-task"`, bot replies `"Your answer is unchanged. Expected bare integer."` matching `question_sent_msgs(chat_id, reply_to_msg_id)`. `correlate_feedback()` transitions state to `RETRY_PENDING`, `authorise_action()` returns `SOLVE_AND_RETRY`, and a revised prompt containing the feedback is queued without repeating the rejected output.
+6. **Ambiguous Feedback**: Two questions (`slug:q-a`, `slug:q-b`) are simultaneously `SUBMISSION_PENDING` with no `reply_to_msg_id` or slug in `"Wrong answer. Try again."`. `correlate_feedback()` returns `None` (refuses to guess), `authorise_action()` returns `NO_REPLY`, and logs an unclear-feedback notice privately.
+7. **Provider Quota Exhaustion**: `check_gpt()` returns `five_hour_used_pct=92.0` (`>= 90%`) or `None`. `RouterPolicy.is_quota_eligible()` returns `(False, ...)`, skipping `PRIMARY_MODEL` cleanly and routing immediately to `SECONDARY_MODEL` (`high` reasoning) under the shared remaining `remaining_task_deadline()` budget.
+8. **Proactive `/games` Discovery**: Startup discovery sends `/games` (throttled `min_interval`), parses `parse_games_menu()`: `Completed`/`Attempted` entries are stored as `ANSWER_RECORDED`/`ACCEPTED` (`manual_protected=1`), while only `Not attempted` entries with `Open <Title>` buttons are tapped read-only.
+9. **Interrupted `SUBMISSION_UNKNOWN` Recovery**: Process crashes right after `update_status(..., "submission_unknown")` during Telegram send. On restart, `recover_interrupted()` leaves `SUBMISSION_UNKNOWN` untouched (never blindly retrying!). Subsequent `/games` discovery observes `Attempted` for that question, triggering `upsert_question(..., status="ANSWER_RECORDED")` and reconciling the linked task to `submitted`.

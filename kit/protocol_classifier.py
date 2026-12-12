@@ -256,6 +256,23 @@ def parse_games_menu(text: str, buttons: Any = None) -> list[GameMenuEntry]:
             )
             i = max(i + 1, j)
             continue
+
+        m_grp = re.match(r"^([A-Za-z0-9][A-Za-z0-9 _-]{2,60}):\s*(.+)$", lines[i])
+        if m_grp:
+            cand_title = m_grp.group(1).strip()
+            if cand_title.lower() not in {"p2 group", "total marks earned", "group", "signed in as"} and cand_title.lower() in open_btns:
+                status_line = m_grp.group(2).strip()
+                sl = status_line.lower()
+                entries.append(
+                    GameMenuEntry(
+                        title=cand_title,
+                        status_line=status_line,
+                        is_attempted="confirmed" in sl or "attempted" in sl,
+                        is_not_attempted="not attempted" in sl,
+                        is_closed="closed" in sl,
+                        open_button_text=open_btns.get(cand_title.lower()),
+                    )
+                )
         i += 1
     return entries
 
@@ -296,20 +313,6 @@ def classify_message(
     if not raw and not btn_list:
         return ParsedMessage(category=MessageCategory.UNKNOWN_MESSAGE, raw_text=raw)
 
-    if any(
-        p in lower
-        for p in (
-            "open a question from games before sending an answer",
-            "invalid command",
-            "unknown command",
-            "submission failed",
-            "submissions are not open",
-            "no changes left today",
-            "rate limit exceeded",
-        )
-    ) or re.match(r"^(?:error|failed)\s*:", lower):
-        return ParsedMessage(category=MessageCategory.ERROR_MESSAGE, raw_text=raw, feedback_summary=raw[:200])
-
     if ("signed in as" not in lower) and (
         ("total marks earned:" in lower or "we will add new questions" in lower or any("refresh games" in b.lower() for b in btn_list))
         and (bool(open_btns) or "project" in lower)
@@ -332,38 +335,60 @@ def classify_message(
             command_correlated=pending_command,
         )
 
-    if re.match(r"^(?:✅\s*)?correct(?:[!.\s]|$)", lower) or any(
-        p in lower for p in ("answer accepted", "marked correct", "full marks awarded", "send a correct answer")
-    ):
-        return ParsedMessage(category=MessageCategory.ANSWER_ACCEPTED, raw_text=raw, feedback_summary=raw[:240], retry_allowed=False)
+    meta = extract_question_metadata(raw)
+    is_opened = bool(
+        meta["is_test_agent"]
+        or meta["slug"]
+        or re.search(r"(?m)^[^\n·]{2,80}\s*·\s*\d+(?:\.\d+)?\s*marks?(?:\s|$)", raw)
+    )
 
-    if any(
-        p in lower
-        for p in (
-            "your answer is unchanged",
-            "your mark must be",
-            "incorrect",
-            "wrong answer",
-            "answer rejected",
-            "invalid answer format",
-            "does not match expected",
-            "try again",
-        )
-    ):
-        retry_ok = not any(p in lower for p in ("submissions are closed", "0 changes left", "no changes left"))
-        return ParsedMessage(category=MessageCategory.ANSWER_REJECTED, raw_text=raw, feedback_summary=raw[:300], retry_allowed=retry_ok)
+    if not is_opened:
+        if any(
+            p in lower
+            for p in (
+                "open a question from games before sending an answer",
+                "invalid command",
+                "unknown command",
+                "submission failed",
+                "submissions are not open",
+                "no changes left today",
+                "rate limit exceeded",
+            )
+        ) or re.match(r"^(?:error|failed)\s*:", lower):
+            return ParsedMessage(category=MessageCategory.ERROR_MESSAGE, raw_text=raw, feedback_summary=raw[:200])
 
-    m_rec = re.match(r"^(?:✅\s*)?(?:guess|answer|submission)\s+recorded\s*:?\s*(.*)$", raw, re.I | re.S)
-    if m_rec or "has been recorded" in lower or "answer saved" in lower:
-        val = m_rec.group(1).strip().split(".")[0] if m_rec else None
-        return ParsedMessage(
-            category=MessageCategory.ANSWER_RECORDED,
-            raw_text=raw,
-            already_answered=True,
-            recorded_answer=val[:120] if val else "recorded",
-            feedback_summary=raw[:240],
-            retry_allowed=False,
-        )
+        if re.match(r"^(?:✅\s*)?correct(?:[!.\s]|$)", lower) or any(
+            p in lower for p in ("answer accepted", "marked correct", "full marks awarded", "send a correct answer")
+        ):
+            return ParsedMessage(category=MessageCategory.ANSWER_ACCEPTED, raw_text=raw, feedback_summary=raw[:240], retry_allowed=False)
+
+        if any(
+            p in lower
+            for p in (
+                "your answer is unchanged",
+                "your mark must be",
+                "incorrect",
+                "wrong answer",
+                "answer rejected",
+                "invalid answer format",
+                "does not match expected",
+                "try again",
+            )
+        ):
+            retry_ok = not any(p in lower for p in ("submissions are closed", "0 changes left", "no changes left"))
+            return ParsedMessage(category=MessageCategory.ANSWER_REJECTED, raw_text=raw, feedback_summary=raw[:300], retry_allowed=retry_ok)
+
+        m_rec = re.match(r"^(?:✅\s*)?(?:guess|answer|submission)\s+recorded\s*:?\s*(.*)$", raw, re.I | re.S)
+        if m_rec or "has been recorded" in lower or "answer saved" in lower:
+            val = m_rec.group(1).strip().split(".")[0] if m_rec else None
+            return ParsedMessage(
+                category=MessageCategory.ANSWER_RECORDED,
+                raw_text=raw,
+                already_answered=True,
+                recorded_answer=val[:120] if val else "recorded",
+                feedback_summary=raw[:240],
+                retry_allowed=False,
+            )
 
     if (
         re.search(r"\bcheckpoint\s*:", lower)
@@ -373,7 +398,6 @@ def classify_message(
         return ParsedMessage(category=MessageCategory.DEADLINE_UPDATE, raw_text=raw, feedback_summary=raw[:240])
 
     if re.match(r"^(?:🔔\s*)?(?:reminder|gentle reminder|don[’']t forget)\b", lower) and "reply to this message to submit" not in lower:
-        meta = extract_question_metadata(raw)
         qkey = meta["question_key"]
         qtitle = meta["title"]
         if not qkey and known_questions:
@@ -385,15 +409,9 @@ def classify_message(
                     break
         return ParsedMessage(category=MessageCategory.QUESTION_REMINDER, raw_text=raw, question_key=qkey, canonical_title=qtitle, slug=meta["slug"])
 
-    if re.match(r"^(?:feedback|evaluation|score|result)\s*:", lower):
+    if not is_opened and re.match(r"^(?:feedback|evaluation|score|result)\s*:", lower):
         return ParsedMessage(category=MessageCategory.ANSWER_FEEDBACK, raw_text=raw, feedback_summary=raw[:300])
 
-    meta = extract_question_metadata(raw)
-    is_opened = bool(
-        meta["is_test_agent"]
-        or meta["slug"]
-        or re.search(r"(?m)^[^\n·]{2,80}\s*·\s*\d+(?:\.\d+)?\s*marks?(?:\s|$)", raw)
-    )
     if is_opened:
         qkey = meta["question_key"] or f"content:{compute_content_hash(raw)[:16]}"
         if meta["is_closed"] and not meta["already_answered"]:

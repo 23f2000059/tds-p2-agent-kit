@@ -19,7 +19,13 @@ from kit.protocol_classifier import (
     parse_games_menu,
 )
 from kit.router_policy import ProviderSpec, RouterPolicy, remaining_task_deadline
-from kit.sandbox_policy import build_bwrap_args, check_path_safety, validate_public_url
+from kit.sandbox_policy import (
+    build_bwrap_args,
+    check_archive_member_safety,
+    check_path_safety,
+    resolve_and_validate_url,
+    validate_public_url,
+)
 from kit.telegram_policy import (
     TelegramChatPolicy,
     authorised_bot_message,
@@ -44,6 +50,7 @@ __all__ = [
     "authorised_owner_command",
     "authorise_action",
     "build_bwrap_args",
+    "check_archive_member_safety",
     "check_path_safety",
     "classify_message",
     "classify_with_ai_fallback",
@@ -51,6 +58,7 @@ __all__ = [
     "parse_games_menu",
     "redact_secrets",
     "remaining_task_deadline",
+    "resolve_and_validate_url",
     "scan_text_for_violations",
     "validate_public_url",
 ]
