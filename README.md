@@ -55,7 +55,7 @@ flowchart TD
 
 1. **Clone and create a virtual environment**:
    ```bash
-   git clone https://github.com/<your-username>/tds-p2-autonomous-agent-kit.git
+   git clone https://github.com/24f3002017/tds-p2-autonomous-agent-kit.git
    cd tds-p2-autonomous-agent-kit
    python3 -m venv .venv && source .venv/bin/activate
    pip install -r requirements.txt
