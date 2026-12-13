@@ -39,7 +39,7 @@ SECRET_REGEXES = [
 ]
 
 # Strictly exempt only exact synthetic placeholder tokens, never entire lines
-SYNTHETIC_PLACEHOLDER_PAT = re.compile(r"^github_pat_EXAMPLE_[A-Z0-9_]+$")
+SYNTHETIC_PLACEHOLDER_PAT = re.compile(r"^github_pat_(?:EXAMPLE_[A-Z0-9_]+|FAKE0+)$")
 
 
 def _variants(line: str) -> list[str]:

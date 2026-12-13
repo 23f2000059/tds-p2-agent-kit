@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("AGENT_TEST", "1")
 import agent  # noqa: E402
 
-FAKE_TOKEN = "github_pat_FAKE0000000000000000000000000000"
+FAKE_TOKEN = "github_pat_EXAMPLE_FAKE0000000000000000000000000000"
 agent.GITHUB_TOKEN = FAKE_TOKEN
 agent.SECRET_VALUES.append(FAKE_TOKEN)
 calls, asked = [], []
