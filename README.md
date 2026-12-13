@@ -2,10 +2,10 @@
 
 A spec and a ~200-check test suite for building a **safe, always-on Telegram agent** that solves
 IIT Madras *Tools in Data Science* Project 2 tasks from `@tdsiitmbot` on your own account,
-using **any** AI: Claude, Gemini (free), OpenRouter free models, Groq or a local Ollama model.
+using the Gemini API at runtime.
 
-This repo contains **no agent code and no keys**. You (or your AI coding agent) build `agent.py` from
-[`BUILD.md`](BUILD.md), drop it in the repo root, and the tests in [`TESTS.md`](TESTS.md) tell you if it is correct and safe.
+The agent code is in `agent.py`; [`BUILD.md`](BUILD.md) and [`TESTS.md`](TESTS.md) describe its safety rules,
+configuration, and acceptance tests.
 
 ## Why the tests matter
 The agent runs as **your Telegram account** while you sleep. A careless build can:
@@ -16,9 +16,10 @@ or invent a GitHub URL. Every one of those has a test here.
 ```bash
 git clone https://github.com/<you>/<this-repo> my-agent && cd my-agent
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt          # telethon, python-dotenv (+ your LLM SDK)
-cp .env.example .env                     # fill in keys (see BUILD.md §3); never commit .env
-# give BUILD.md + TESTS.md + tests/ to your AI coding agent with the prompt in BUILD.md §8
+pip install -r requirements.txt
+cp .env.example .env                     # set GEMINI_API_KEY and Telegram API values; never commit .env
+python setup.py                          # type Telegram login code only in this terminal
+python agent.py
 python tests/test_guard.py               # then test_approvals, test_github, scenarios, security_audit
 ```
 
